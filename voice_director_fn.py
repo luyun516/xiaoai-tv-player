@@ -553,9 +553,10 @@ def probe(url, timeout=6):
 RESOLUTION_RE = re.compile(r"RESOLUTION\s*=\s*(\d+)\s*x\s*(\d+)", re.I)
 
 def quality_of(url, timeout=6):
-    """v14 解码适配评分：实测 m3u8 的 RESOLUTION+BANDWIDTH，按本机电视解码能力打分。
-    本机实测 tcl_mt5879 32位 + OMX.google 软解、无硬件4K/H265 → 4K/H265高码率易卡死/黑屏。
-    故"可解码优先"：1080P/720P中低码率最稳；4K/2K高码率降权但保留候选(可兜底)。
+    """v16.1 清晰度优先评分（2026-12-03 用户定：4K优先）：
+    实测 m3u8 的 RESOLUTION+BANDWIDTH，按分辨率打分，4K 最高。
+    注意：旧规则是"可解码优先"（1080P/720P最高，4K降权），因 tcl_mt5879 软解4K易卡；
+    用户改为4K优先后，若4K播放卡顿，需再调回。
     m3u8 无 CODECS 字段，用分辨率+码率近似推断解码压力。
     返回(宽度, 标签, 加分)。竖屏(高>宽)强降权 -0.9 丢弃。"""
     try:
@@ -571,20 +572,20 @@ def quality_of(url, timeout=6):
         # 码率(bps)：master 里 BANDWIDTH；单流 m3u8 无此字段则 0
         bm = re.search(r"BANDWIDTH\s*=\s*(\d+)", head, re.I)
         bw = int(bm.group(1)) if bm else 0
-        # 可解码优先评分（替代旧"越高清越高分"）：
-        #   1080P/720P 软解最稳给最高分；4K/2K 软解压力大降权但仍为正(保留兜底)
+        # 4K优先评分（2026-12-03 用户定：挑最清晰的）：
+        #   分辨率越高分越高，4K 最高；4K 不吃码率降权，保证 4K 优先
         if w >= 3800:
-            label, base = "4K软解吃力", -0.15
+            label, base = "4K", 0.35
         elif w >= 2500:
-            label, base = "2K", -0.05
+            label, base = "2K", 0.30
         elif w >= 1900:
-            label, base = "1080P", 0.30
+            label, base = "1080P", 0.25
         elif w >= 1200:
-            label, base = "720P", 0.25
+            label, base = "720P", 0.20
         else:
             label, base = "%dx%d" % (w, h), 0.10
-        # 码率修正：过高(>8Mbps)软解更易卡，再降权；1-4Mbps 最佳不动
-        if bw > 8000000:
+        # 码率修正：4K 不降权；其余过高(>8Mbps)再降权；1-4Mbps 最佳不动
+        if w < 3800 and bw > 8000000:
             base -= 0.15; label += "/%.1fMbps高码率" % (bw / 1e6)
         elif bw >= 1000000:
             label += "/%.1fMbps" % (bw / 1e6)
